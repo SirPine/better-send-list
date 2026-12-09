@@ -44,20 +44,7 @@ button, input, select { font: inherit; color: inherit; }
 .brand-mark { width: 40px; height: 40px; border-radius: 10px; background: var(--accent); display: grid; place-items: center; color: #fff; flex-shrink: 0; }
 .brand-name { font-weight: 600; font-size: 17px; letter-spacing: -0.01em; }
 .brand-sub { font-size: 13px; color: var(--muted); }
-.link.header-help { font-size: 14px; text-decoration: none; }
-.link.header-help:hover { text-decoration: underline; }
 @media (max-width: 600px) { .brand-sub { display: none; } }
-
-/* ---------- Help dialog ---------- */
-.dialog { border: 0; border-radius: var(--radius); padding: 0; width: min(400px, calc(100vw - 32px)); background: var(--surface); color: var(--ink); box-shadow: 0 12px 32px rgba(15, 23, 42, 0.2); }
-.dialog::backdrop { background: rgba(15, 23, 42, 0.4); }
-.dialog[open] { animation: dialog-in .18s ease-out; }
-@keyframes dialog-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .dialog[open] { animation: none; } }
-.dialog-body { padding: 32px 28px 28px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
-.dialog-title { font-size: 20px; font-weight: 600; letter-spacing: -0.015em; margin: 0; }
-.dialog-text { color: var(--muted); margin: 0 0 8px; }
-.dialog-text strong { color: var(--ink); font-weight: 600; white-space: nowrap; }
 
 /* ---------- Intro ---------- */
 main.container { flex: 1; width: 100%; display: flex; flex-direction: column; padding-top: 24px; padding-bottom: 24px; }
@@ -92,7 +79,6 @@ h1 { font-size: 36px; line-height: 1.1; letter-spacing: -0.03em; font-weight: 70
 .btn-outline:hover:not(:disabled) { background: var(--accent-faint); border-width: 2px; padding: 10.5px 19.5px 10.5px 17.5px; }
 .btn-solid { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn-solid:hover:not(:disabled) { background: var(--accent-dark); border-color: var(--accent-dark); box-shadow: 0 2px 6px rgba(67, 56, 202, 0.25); }
-.btn-block { width: 100%; padding: 13px 20px; }
 .btn-accent { background: var(--accent); color: #fff; font-size: 16px; padding: 14px 32px; border-radius: 12px; }
 .btn-accent:hover:not(:disabled) { filter: brightness(0.92); box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25); }
 .btn:disabled { background: var(--disabled-bg); border-color: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; box-shadow: none; filter: none; }

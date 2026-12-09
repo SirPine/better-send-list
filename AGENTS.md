@@ -68,6 +68,6 @@ These came from the user; don't undo them without asking.
 - **One view:** the upload card on the left and the preview on the right, with an even 24px around and between the cards.
   - **The preview gets the space:** side margins shrink with the window (`clamp(16px, 4vw, 80px)`) and the upload column flexes from 280 to 380px, so on a ~900px split-screen window the preview stays usable. The preview opens fitted to its width but **no bigger than 100%** (the user asked to see more of the list; on a wide window full width was ~126%), and the "Fit width" button fills the whole width, and in a narrow preview the toolbar stays on one line ("Fit width" becomes icon-only, via a container query).
 - **Generation starts on upload.** There is no Generate button; a spinner shows in the preview while it runs.
-- **"Need help?" is in the header, on the right.**
+- **No "Need help?" link or dialog** (the user removed it).
 - **Downloads are named `YYYY-MM-DD - Send List.pdf`.**
 - **Palette:** one gray (`--page`, also behind the PDF pages), the logo's indigo (`--accent`) for buttons and links, and white for cards and the header. Check text contrast on the gray.

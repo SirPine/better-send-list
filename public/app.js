@@ -324,12 +324,6 @@ downloadBtn.addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
-/* ---------- Help ---------- */
-const helpDialog = $("help-dialog");
-document.querySelectorAll("[data-help]").forEach(btn => btn.addEventListener("click", () => helpDialog.showModal()));
-// Clicking the dimmed backdrop (outside the dialog box) closes it.
-helpDialog.addEventListener("click", (e) => { if (e.target === helpDialog) helpDialog.close(); });
-
 /* ---------- Init ---------- */
 updateNavButtons(1);
 
