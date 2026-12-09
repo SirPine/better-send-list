@@ -1,4 +1,4 @@
-const { PDFArray, PDFRawStream, decodePDFRawStream } = require("pdf-lib");
+import { PDFArray, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 
 /* Reads a page's content stream (its drawing instructions) and splits it into chunks:
    self-contained pieces such as one text object or one line, each with where it sits on
@@ -25,11 +25,19 @@ function pageContent(page) {
     const stream = page.doc.context.lookup(ref);
     if (!(stream instanceof PDFRawStream)) return null;
     try {
-      text += Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1") + "\n";
+      text += latin1(decodePDFRawStream(stream).decode()) + "\n";
     } catch {
       return null;
     }
   }
+  return text;
+}
+
+// Bytes as a string with one character per byte. (TextDecoder's "latin1" is really
+// Windows-1252, which changes bytes 0x80–0x9F, so it can't be used.)
+function latin1(bytes) {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return text;
 }
 
@@ -316,4 +324,4 @@ function box(points) {
   return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
 }
 
-module.exports = { pageContent, chunkContent };
+export { pageContent, chunkContent };

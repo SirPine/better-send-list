@@ -1,12 +1,16 @@
-const path = require("node:path");
-const {
+import {
   PDFDocument, PDFObjectCopier, PDFDict, PDFName, StandardFonts, rgb,
   pushGraphicsState, popGraphicsState, concatTransformationMatrix, drawObject, rectangle, clip, endPath, fill, setFillingGrayscaleColor,
-} = require("pdf-lib");
-const bwipjs = require("bwip-js");
-const { pageContent, chunkContent } = require("./pdf-content");
+} from "pdf-lib";
+import bwipjs from "bwip-js";
+import * as pdfjs from "pdfjs-dist";
+import { pageContent, chunkContent } from "./pdf-content.js";
 
-/* Builds the improved send list from the WorkFlows send list (a Microsoft Access report).
+/* Runs in the browser: the send list never leaves the person's computer. Only the item IDs
+   go to the server, to look up their circ notes. ("pdf-lib", "bwip-js" and "pdfjs-dist" are
+   mapped to the server's copies by the import map in index.html.)
+
+   Builds the improved send list from the WorkFlows send list (a Microsoft Access report).
    For each item it adds a line under the item for its circ note, moves "item ID:…" out of
    the item's last line, and puts a Code 128 barcode of the ID beside the item with the
    digits under it:
@@ -28,7 +32,7 @@ const ID_LABEL = /(?:^|\s)ID:\s*(\d{8,})?/;   // "ID:" with the number in the sa
 const LEADING_DIGITS = /^\s*(\d{8,})/;         // …the number as the next run on the line
 const PAGE_NUMBER = /Page\s+\d+\s+of\s+\d+/i;
 const PROCESSED_MARK = "better-send-list:processed";   // keyword stamped on lists this tool has already done
-const MAX_PAGES = 100;                         // a real send list is ~17 pages; more is refused before any work
+const MAX_PAGES = 200;                         // a real send list is ~17 pages; more is refused before any work
 const MAX_ITEMS = 2000;                        // …and ~127 items
 const PRINT_MARGIN = 18;                       // keep additions ¼ inch from the paper edge, which every printer can print
 const FOOTER_GAP = 8;                          // keep the content at least this far above the page footer
@@ -43,19 +47,17 @@ const PRINTER_DOT = 72 / 300;                  // bars and barcode edges snap to
 const MIN_MODULE = 0.55;                       // narrowest that still scans reliably when printed
 const BLACK = rgb(0, 0, 0);
 
-const STANDARD_FONT_DATA = path.join(path.dirname(require.resolve("pdfjs-dist/package.json")), "standard_fonts") + path.sep;
-let pdfjsModule;
-const loadPdfjs = () => (pdfjsModule ??= import("pdfjs-dist/legacy/build/pdf.mjs"));
 
 // An error whose message is safe to show to the person who uploaded the file.
 class SendListError extends Error {}
 
 /**
- * @param {Buffer} pdfBytes  the uploaded send list
+ * @param {Uint8Array} pdfBytes  the uploaded send list
  * @param {(ids: string[]) => Promise<Map<string, string>>} getCircNotes
- * @returns {Promise<{ pdf: Buffer, summary: { items, notes, barcodes, notesShortened, barcodesSkipped, pages, originalPages } }>}
+ * @param {{ standardFontDataUrl: string }} options  where pdf.js finds its standard fonts (a URL ending in "/")
+ * @returns {Promise<{ pdf: Uint8Array, summary: { items, notes, barcodes, notesShortened, barcodesSkipped, pages, originalPages } }>}
  */
-async function buildSendList(pdfBytes, getCircNotes) {
+async function buildSendList(pdfBytes, getCircNotes, { standardFontDataUrl }) {
   let source;
   try {
     source = await PDFDocument.load(pdfBytes, { updateMetadata: false });
@@ -69,7 +71,7 @@ async function buildSendList(pdfBytes, getCircNotes) {
     throw new SendListError(`This PDF has ${source.getPageCount()} pages. A send list can have at most ${MAX_PAGES}.`);
   }
 
-  const pages = await readPages(pdfBytes);
+  const pages = await readPages(pdfBytes, standardFontDataUrl);
   // pdf.js only guesses a font's style (it calls embedded Times "sans-serif"), so go by the fonts' real names.
   const family = documentFamily(source);
   if (family) for (const page of pages) for (const t of page.texts) t.family = family;
@@ -139,7 +141,7 @@ async function buildSendList(pdfBytes, getCircNotes) {
   out.setTitle(source.getTitle() ?? "Send list");
   out.setKeywords([...(source.getKeywords() ?? "").split(/\s+/).filter(Boolean), PROCESSED_MARK]);
   out.setProducer("Send List Builder");
-  return { pdf: Buffer.from(await out.save()), summary };
+  return { pdf: await out.save(), summary };
 }
 
 /* ---------- Reading the text and where it sits ---------- */
@@ -164,13 +166,12 @@ function documentFamily(doc) {
   return count ? best : null;
 }
 
-async function readPages(pdfBytes) {
-  const pdfjs = await loadPdfjs();
+async function readPages(pdfBytes, standardFontDataUrl) {
   const task = pdfjs.getDocument({
     data: Uint8Array.from(pdfBytes),   // a copy: pdf.js takes ownership of the bytes it's given
     isEvalSupported: false,
     disableFontFace: true,
-    standardFontDataUrl: STANDARD_FONT_DATA,
+    standardFontDataUrl,
     verbosity: 0,
   });
   let doc;
@@ -437,7 +438,8 @@ function drawBlock(out, page, block, dy, chunks, resourcesRef, dropped) {
   const mine = chunks.filter((c) => c.kind === "state" || (anchor(c) >= block.clipBottom && anchor(c) <= block.clipTop && !isIdLine(c) && !isDropped(c)));
 
   const { x, y, width, height } = block.box;
-  const form = out.context.flateStream(Buffer.from(mine.map((c) => c.text).join("\n"), "latin1"), {
+  const text = mine.map((c) => c.text).join("\n");
+  const form = out.context.flateStream(Uint8Array.from(text, (ch) => ch.charCodeAt(0)), {   // one byte per character, as read
     Type: "XObject",
     Subtype: "Form",
     BBox: [x, y, x + width, y + height],
@@ -558,4 +560,4 @@ function fitText(font, size, text, maxWidth) {
   return cut.trimEnd() + "…";
 }
 
-module.exports = { buildSendList, SendListError };
+export { buildSendList, SendListError };

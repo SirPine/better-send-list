@@ -1,12 +1,18 @@
-/* ---------- API endpoints on this server (see src/server.js) ---------- */
-const API = {
-  sendList: "/api/send-list",           // POST multipart: file, pageCount -> improved PDF; GET the saved one; DELETE removes it
-  sendListInfo: "/api/send-list/info",  // GET -> { fileName, fileSize, pageCount, summary } of the saved one, or 404
-};
-const MAX_BYTES = 20 * 1024 * 1024;
+import * as pdfjsLib from "pdfjs-dist";
 
-pdfjsLib.GlobalWorkerOptions.workerSrc =
-  "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+/* The send list is built here in the browser (send-list.js); the PDF never goes to the server.
+   The server is only asked for the circ notes of the item IDs found in it (see src/server.js). */
+const API = {
+  circNotes: "/api/circ-notes",   // POST { ids } -> { notes: { id: note } }, only IDs that have one
+};
+const STANDARD_FONT_DATA = "/vendor/pdfjs/standard_fonts/";
+const MAX_BYTES = 20 * 1024 * 1024;
+const KEEP_MS = 8 * 60 * 60 * 1000;   // the latest list is kept in this browser for 8 hours after it's generated
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/build/pdf.worker.min.mjs";
+// The builder (and the barcode and PDF libraries it brings in) loads with the first upload, not with the page.
+let builder;
+const loadBuilder = () => (builder ??= import("./send-list.js"));
 
 /* ---------- Elements ---------- */
 const $ = (id) => document.getElementById(id);
@@ -19,7 +25,7 @@ const toolbar = $("toolbar"), viewport = $("viewport"), pagesEl = $("pages"), em
 const pageInput = $("page-input"), pageCount = $("page-count"), zoomSelect = $("zoom-select");
 
 /* ---------- State ---------- */
-let uploadedFile = null;     // the send list the user uploaded (null after a restore from the session)
+let uploadedFile = null;     // the send list the user uploaded (null after a restore from this browser's storage)
 let uploadedPages = 0;
 let previewBlob = null;      // the PDF currently shown in the preview
 let pdfDoc = null;
@@ -52,15 +58,17 @@ async function handleFile(file) {
   if (!(file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) || !(await isRealPdf(file))) {
     return showFileError("That doesn’t look like a PDF. Please upload the send list PDF from WorkFlows.");
   }
-  let doc;
+  let pages;
   try {
-    doc = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+    const task = pdfjsLib.getDocument({ data: await file.arrayBuffer() });
+    pages = (await task.promise).numPages;
+    task.destroy();
   } catch {
     return showFileError("This PDF couldn’t be opened. It may be damaged or password-protected.");
   }
   uploadedFile = file;
-  uploadedPages = doc.numPages;
-  showFileChip(file.name, file.size, doc.numPages);
+  uploadedPages = pages;
+  showFileChip(file.name, file.size, pages);
   generate();
 }
 
@@ -91,11 +99,11 @@ fileInput.addEventListener("change", () => handleFile(fileInput.files[0]));
 ["dragleave", "drop"].forEach(ev => dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove("dragover"); }));
 dropzone.addEventListener("drop", (e) => handleFile(e.dataTransfer.files[0]));
 $("remove-file").addEventListener("click", () => {
-  fetch(API.sendList, { method: "DELETE" }).catch(() => {});   // so a refresh doesn't bring it back
+  forgetList();   // so a refresh doesn't bring it back
   clearFile();
 });
 
-/* ---------- Generate (calls the server) ---------- */
+/* ---------- Generate (in this browser) ---------- */
 function setLoading(on) {
   loadingEl.hidden = !on;
   if (on) emptyEl.hidden = true;
@@ -121,24 +129,16 @@ async function generate() {
   showSummary(null);
   clearPreview();
   setLoading(true);
+  const file = uploadedFile, pages = uploadedPages;
+  let SendListError = null;
   try {
-    const form = new FormData();
-    form.append("file", uploadedFile);
-    form.append("pageCount", String(uploadedPages));
-    const res = await fetch(API.sendList, { method: "POST", body: form });
-    if (res.status === 422) {   // the file isn't a usable send list; trying again won't help
-      const { error } = await res.json().catch(() => ({}));
-      throw Object.assign(new Error(error || "This PDF couldn’t be used as a send list."), { retry: false });
-    }
-    if (res.status === 503) {   // busy with other lists; trying again shortly will work
-      const { error } = await res.json().catch(() => ({}));
-      throw Object.assign(new Error(error || "The server is busy. Try again in a moment."), { shown: true });
-    }
-    if (!res.ok) throw new Error();
-    let summary = null;
-    try { summary = JSON.parse(res.headers.get("X-Send-List-Summary")); } catch { /* shown without a summary */ }
-    const blob = await res.blob();
+    const sendList = await loadBuilder().catch(() => { throw Object.assign(new Error(), { offline: true }); });
+    SendListError = sendList.SendListError;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const { pdf, summary } = await sendList.buildSendList(bytes, fetchCircNotes, { standardFontDataUrl: STANDARD_FONT_DATA });
     if (token !== generateToken) return;   // file was removed or replaced meanwhile
+    const blob = new Blob([pdf], { type: "application/pdf" });
+    saveList({ fileName: file.name, fileSize: file.size, pageCount: pages, summary, pdf: blob, savedAt: Date.now() });
     setLoading(false);
     showSummary(summary);
     await loadPreview(blob);
@@ -146,11 +146,27 @@ async function generate() {
     if (token !== generateToken) return;
     setLoading(false);
     clearPreview("The send list couldn’t be generated.");
-    const known = err.retry === false;
-    generateErrorText.textContent = known || err.shown ? err.message : "Couldn’t generate the send list. Check your connection and try again.";
+    const known = SendListError && err instanceof SendListError;   // the file isn't a usable send list; trying again won't help
+    if (!known && !err.offline) console.error(err);
+    generateErrorText.textContent = known ? err.message
+      : err.offline ? "Couldn’t reach the server. Check your connection and try again."
+      : "Couldn’t generate the send list. Try again.";
     $("retry-btn").hidden = known;
     generateError.hidden = false;
   }
+}
+
+// The circ notes for these item IDs, from the server: a Map of ID -> note.
+async function fetchCircNotes(ids) {
+  let res;
+  try {
+    res = await fetch(API.circNotes, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
+  } catch {
+    throw Object.assign(new Error(), { offline: true });
+  }
+  if (!res.ok) throw new Error(`Circ notes: HTTP ${res.status}`);
+  const { notes } = await res.json();
+  return new Map(Object.entries(notes));
 }
 
 $("retry-btn").addEventListener("click", () => { if (uploadedFile) generate(); });
@@ -308,39 +324,63 @@ downloadBtn.addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
-/* ---------- Help ---------- */
-const helpDialog = $("help-dialog");
-document.querySelectorAll("[data-help]").forEach(btn => btn.addEventListener("click", () => helpDialog.showModal()));
-// Clicking the dimmed backdrop (outside the dialog box) closes it.
-helpDialog.addEventListener("click", (e) => { if (e.target === helpDialog) helpDialog.close(); });
-
 /* ---------- Init ---------- */
 updateNavButtons(1);
 
-// Bring back the send list saved with this browser's session, so a refresh doesn't lose it.
+// Bring back the list saved in this browser, so a refresh doesn't lose it.
 (async () => {
-  let saved = null;
-  try {
-    const res = await fetch(API.sendListInfo);
-    if (res.ok) saved = await res.json();
-  } catch { /* server unreachable: start with an empty upload */ }
-  if (saved) restoreSendList(saved);
+  const token = generateToken;
+  const saved = await savedList();
+  if (saved && token === generateToken) restoreSendList(saved);   // unless a file was dropped in meanwhile
 })();
 
-async function restoreSendList({ fileName, fileSize, pageCount, summary }) {
+async function restoreSendList({ fileName, fileSize, pageCount, summary, pdf }) {
   const token = ++generateToken;
   showFileChip(fileName, fileSize, pageCount);
   showSummary(summary);
-  clearPreview();
-  setLoading(true);
-  try {
-    const res = await fetch(API.sendList);
-    if (!res.ok) throw new Error();
-    const blob = await res.blob();
-    if (token !== generateToken) return;
-    setLoading(false);
-    await loadPreview(blob);
-  } catch {
-    if (token === generateToken) clearFile();   // nothing usable saved: start fresh
+  await loadPreview(pdf);
+  if (!pdfDoc && token === generateToken) {   // nothing usable saved: start fresh
+    forgetList();
+    clearFile();
   }
+}
+
+/* ---------- The latest list, kept in this browser ----------
+   Kept for 8 hours after it was generated (using the page doesn't extend that). It's stored
+   in IndexedDB, so it stays on this computer and survives a refresh or a closed tab. */
+const STORE = "lists", KEY = "latest";
+
+function openStore() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("send-list", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+// Runs one request on the store; resolves with its result. Storage problems are ignored:
+// the list still works, it just won't come back after a refresh.
+async function withStore(mode, use) {
+  try {
+    const db = await openStore();
+    return await new Promise((resolve, reject) => {
+      const req = use(db.transaction(STORE, mode).objectStore(STORE));
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    }).finally(() => db.close());
+  } catch {
+    return null;
+  }
+}
+
+const saveList = (list) => withStore("readwrite", (store) => store.put(list, KEY));
+const forgetList = () => withStore("readwrite", (store) => store.delete(KEY));
+
+// The saved list, or null if there isn't one or it's 8 hours old (it's removed then).
+async function savedList() {
+  const list = await withStore("readonly", (store) => store.get(KEY));
+  if (!list) return null;
+  if (!(Date.now() - list.savedAt < KEEP_MS)) { forgetList(); return null; }
+  return list;
 }

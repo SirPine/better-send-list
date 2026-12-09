@@ -22,7 +22,6 @@
   "dependencies": {
     "bwip-js": "^4.11.4",
     "express": "^5.3.0",
-    "multer": "^2.4.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.4.299"
   },
