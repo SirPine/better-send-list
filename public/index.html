@@ -9,8 +9,17 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-<!-- PDF.js renders the preview -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<!-- The send list is built in the browser with these libraries, served from this server's
+     node_modules (see src/server.js). PDF.js also renders the preview. -->
+<script type="importmap">
+{
+  "imports": {
+    "pdf-lib": "/vendor/pdf-lib/pdf-lib.esm.min.js",
+    "bwip-js": "/vendor/bwip-js/bwip-js.mjs",
+    "pdfjs-dist": "/vendor/pdfjs/build/pdf.min.mjs"
+  }
+}
+</script>
 <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -137,6 +146,6 @@
   </form>
 </dialog>
 
-<script src="app.js"></script>
+<script type="module" src="app.js"></script>
 </body>
 </html>
