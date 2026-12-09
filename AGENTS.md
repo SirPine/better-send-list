@@ -51,6 +51,52 @@ That is the whole job. The PDF already has the title, call number, location and 
 - There is no live Symphony (ILSWS) connection. Library IT supplies the weekly export file and hosts the app.
 - **Do not guess hostnames or client IDs or attempt logins against the live system.**
 
+## Running it on the server
+
+The app runs on the Linux server `archlinux` as user `derek`, in `~/better-send-list`, on the `main-page` branch, at port 3000. There is **no sudo** there, so pm2 (which keeps the app running) is installed in its own folder, `~/tools`, **not in the project**: the project's `npm install` would remove it and break pm2. Never run `npm install pm2` inside `~/better-send-list`.
+
+Run every command below from `~/better-send-list` (the prompt ends in `better-send-list]$`, not `data]$` or `tools]$`), one line at a time. `pm2` is short for `~/tools/node_modules/.bin/pm2` (if `pm2` alone isn't found, use the full path, or add `export PATH="$HOME/tools/node_modules/.bin:$PATH"` to `~/.bashrc`).
+
+**Update after a PR is merged:**
+
+```
+cd ~/better-send-list
+git pull
+npm install
+pm2 restart sendlist
+```
+
+`npm install` is only needed when `package.json` changed, and the restart only when `src/` or `package.json` changed (changes in `public/` show on a browser refresh), but running all four is always safe.
+
+**Weekly circ notes:** from the computer that has the file (not on the server):
+
+```
+scp ChiAllMat.txt derek@archlinux:~/better-send-list/data/notes-import/
+```
+
+The app imports it within the hour; `pm2 restart sendlist` imports it now. Overwriting last week's file is fine. If scp says the folder doesn't exist, on the server run `mkdir -p ~/better-send-list/data/notes-import` (`data/` isn't in git, so a fresh clone doesn't have it).
+
+**Running it:**
+
+| To | Run |
+|---|---|
+| See if it's running | `pm2 list` |
+| See its messages | `pm2 logs sendlist` (`Ctrl+C` stops watching, not the app) |
+| Restart | `pm2 restart sendlist` |
+| Stop / start again | `pm2 stop sendlist` / `pm2 start sendlist` |
+| Start from scratch (after `pm2 kill` or `pm2 delete`) | `pm2 start src/server.js --name sendlist --node-args="--no-warnings=ExperimentalWarning"` then `pm2 save` |
+
+A good start logs `Send List Builder running at http://localhost:3000` and, when there's a new notes file, `Circ notes: imported … notes from ChiAllMat.txt.` (about 20,300).
+
+**If something goes wrong:**
+
+- **`git pull` says local changes would be overwritten** (usually `package.json`/`package-lock.json`): throw them away with `git restore --staged --worktree package.json package-lock.json`, then pull again. (Plain `git restore` doesn't work if the changes were staged.)
+- **`git pull` says the branches have diverged:** there's a local commit that isn't on GitHub. If it's only a lock file change, match GitHub with `git reset --hard origin/main-page` (this deletes local commits), then `npm install`.
+- **`Cannot find module 'multer'`** (or any module) after switching branches or pulling: run `npm install`.
+- **`Cannot find module …/node_modules/pm2/…`:** pm2 was run from the project's `node_modules`. Run `pm2 kill` with the `~/tools` copy, then start from scratch as above.
+- **`Script not found: …/src/server.js`** or **`pathspec … did not match`:** you're in the wrong folder; `cd ~/better-send-list`.
+- **pm2 doesn't come back after a reboot** (`pm2 startup` needs sudo): start it by hand with `pm2 resurrect`, or add `@reboot /home/derek/tools/node_modules/.bin/pm2 resurrect` with `crontab -e` if cron is available.
+
 ## Sign-in
 
 - **There is none,** at the user's request: the page opens straight to the upload view. Anyone who can reach the server can use it, so it belongs on the library's internal network. Don't add accounts or sign-in back without asking.
